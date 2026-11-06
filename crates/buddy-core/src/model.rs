@@ -40,6 +40,22 @@ impl Activity {
     }
 }
 
+/// What a tool has said about its own progress. Everything here is optional, and text stays in
+/// memory only.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Detail {
+    pub steps_done: usize,
+    pub steps_total: usize,
+    /// The step being worked on.
+    pub step: Option<String>,
+    /// The tool's latest message.
+    pub latest: Option<String>,
+    /// When the current turn began.
+    pub turn_start_ms: Option<u64>,
+    /// When the tool last wrote anything.
+    pub last_activity_ms: Option<u64>,
+}
+
 /// One tracked session or task.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Entry {
@@ -51,6 +67,17 @@ pub struct Entry {
     pub activity: Activity,
     /// Estimated finish time, when someone declared one.
     pub eta_ms: Option<u64>,
+    /// Rough percentage complete, when the tool gives enough to say.
+    pub progress: Option<u8>,
+    /// Links an entry to its transcript, for tools that have one.
+    pub session_id: Option<String>,
+    pub detail: Detail,
+}
+
+impl Entry {
+    pub fn new(id: String, source: &'static str, name: String, activity: Activity) -> Self {
+        Entry { id, source, name, activity, eta_ms: None, progress: None, session_id: None, detail: Detail::default() }
+    }
 }
 
 /// What the character is doing. Every state is visibly alive, so silence never looks frozen.
@@ -112,7 +139,7 @@ mod tests {
     use super::*;
 
     fn entry(activity: Activity) -> Entry {
-        Entry { id: "a".into(), source: "test", name: "a".into(), activity, eta_ms: None }
+        Entry::new("a".into(), "test", "a".into(), activity)
     }
 
     #[test]

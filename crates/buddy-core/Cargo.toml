@@ -1,6 +1,6 @@
 [package]
 name = "buddy-core"
-description = "Activity tracking, sprites and agent adapters for AI service buddy"
+description = "Activity tracking, sprites and agent adapters for Cappy Buddy"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

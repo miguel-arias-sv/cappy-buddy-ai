@@ -12,9 +12,14 @@ pub fn claude_sessions_dir() -> PathBuf {
     home().join(".claude").join("sessions")
 }
 
+/// Claude Code's conversation transcripts, one folder per project.
+pub fn claude_projects_dir() -> PathBuf {
+    home().join(".claude").join("projects")
+}
+
 /// This app's own data folder.
 pub fn data_dir() -> PathBuf {
-    home().join(".ai-service-buddy")
+    home().join(".cappy-buddy-ai")
 }
 
 /// Where `buddy report` and `buddy run` leave their task files.

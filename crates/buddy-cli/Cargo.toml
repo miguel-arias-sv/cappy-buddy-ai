@@ -1,6 +1,6 @@
 [package]
 name = "buddy-cli"
-description = "Report any task or agent to AI service buddy"
+description = "Report any task or agent to Cappy Buddy"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

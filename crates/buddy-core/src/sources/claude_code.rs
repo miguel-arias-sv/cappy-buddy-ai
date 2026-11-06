@@ -56,7 +56,9 @@ pub fn read(dir: &Path, probe: &dyn ProcessProbe, previous: &[Entry]) -> Vec<Ent
             state = Activity::Background;
         }
         let name = v["name"].as_str().filter(|s| !s.is_empty()).unwrap_or("Claude Code");
-        out.push(Entry { id, source: SOURCE, name: name.to_string(), activity: state, eta_ms: None });
+        let mut entry = Entry::new(id, SOURCE, name.to_string(), state);
+        entry.session_id = v["sessionId"].as_str().map(str::to_string);
+        out.push(entry);
     }
     out
 }
@@ -138,13 +140,7 @@ mod tests {
     #[test]
     fn half_written_file_keeps_the_last_state() {
         let d = with_session("partial", r#"{"status":"bu"#);
-        let old = Entry {
-            id: "claude-code:123".into(),
-            source: SOURCE,
-            name: "Old".into(),
-            activity: Activity::Working,
-            eta_ms: None,
-        };
+        let old = Entry::new("claude-code:123".into(), SOURCE, "Old".into(), Activity::Working);
         let e = read(&d, &Fake { alive: true, shell: false }, std::slice::from_ref(&old));
         assert_eq!(e, vec![old]);
     }

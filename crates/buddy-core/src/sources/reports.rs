@@ -22,6 +22,8 @@ pub struct Report {
     pub pid: Option<u32>,
     pub proc_start: Option<u64>,
     pub eta_ms: Option<u64>,
+    /// Rough percentage complete, 0 to 100.
+    pub progress: Option<u8>,
     pub updated_ms: u64,
     pub ttl_secs: u64,
 }
@@ -60,7 +62,7 @@ pub fn write(dir: &Path, r: &Report) -> io::Result<()> {
     let body = json!({
         "id": sanitize_id(&r.id), "name": r.name, "status": r.status, "pid": r.pid,
         "proc_start": r.proc_start.map(|v| v.to_string()), "eta_ms": r.eta_ms,
-        "updated_ms": r.updated_ms, "ttl_secs": r.ttl_secs,
+        "progress": r.progress, "updated_ms": r.updated_ms, "ttl_secs": r.ttl_secs,
     });
     // Rename into place so a reader never sees half a file.
     let path = file_for(dir, &r.id);
@@ -81,6 +83,7 @@ fn parse(v: &Value) -> Option<Report> {
         pid: v["pid"].as_u64().map(|p| p as u32),
         proc_start: v["proc_start"].as_str().and_then(|s| s.parse().ok()),
         eta_ms: v["eta_ms"].as_u64(),
+        progress: v["progress"].as_u64().map(|p| p.min(100) as u8),
         updated_ms: v["updated_ms"].as_u64()?,
         ttl_secs: v["ttl_secs"].as_u64().unwrap_or(DEFAULT_TTL_SECS),
     })
@@ -105,13 +108,11 @@ pub fn read(dir: &Path, probe: &dyn ProcessProbe, now: u64) -> Vec<Entry> {
             let _ = fs::remove_file(&path);
             continue;
         }
-        out.push(Entry {
-            id: format!("{SOURCE}:{}", r.id),
-            source: SOURCE,
-            name: r.name,
-            activity: activity(&r.status).unwrap_or(Activity::Unknown),
-            eta_ms: r.eta_ms,
-        });
+        let state = activity(&r.status).unwrap_or(Activity::Unknown);
+        let mut entry = Entry::new(format!("{SOURCE}:{}", r.id), SOURCE, r.name, state);
+        entry.eta_ms = r.eta_ms;
+        entry.progress = r.progress;
+        out.push(entry);
     }
     out
 }
@@ -147,6 +148,7 @@ mod tests {
             pid,
             proc_start: Some(134_384_062_292_028_702),
             eta_ms: Some(5_000),
+            progress: Some(40),
             updated_ms: 1_000,
             ttl_secs: 60,
         }
@@ -160,6 +162,7 @@ mod tests {
         assert_eq!(e[0].id, "report:long-job-");
         assert_eq!(e[0].activity, Activity::Working);
         assert_eq!(e[0].eta_ms, Some(5_000));
+        assert_eq!(e[0].progress, Some(40));
     }
 
     #[test]

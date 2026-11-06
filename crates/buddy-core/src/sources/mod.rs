@@ -1,4 +1,5 @@
 //! Adapters. Each one translates a tool's own signals into [`crate::Entry`] values.
 
 pub mod claude_code;
+pub mod claude_transcript;
 pub mod reports;

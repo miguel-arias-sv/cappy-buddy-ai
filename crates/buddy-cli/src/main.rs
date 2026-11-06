@@ -1,6 +1,8 @@
 //! `buddy`: lets any script, agent or long job talk to the capybara.
 
 use buddy_core::model::eta_text;
+use buddy_core::settings::Settings;
+use buddy_core::sources::claude_transcript::Insights;
 use buddy_core::sources::reports::{self, Report, DEFAULT_TTL_SECS, FINISHED_TTL_SECS};
 use buddy_core::{collect, now_ms, paths, NativeProbe, ProcessProbe};
 use std::process::{exit, Command, ExitCode};
@@ -8,10 +10,10 @@ use std::process::{exit, Command, ExitCode};
 const HELP: &str = "\
 buddy: tell the capybara what is going on
 
-  buddy run [--name NAME] [--eta 25m] -- COMMAND [ARGS...]
+  buddy run [--name NAME] [--eta 25m] [--progress 40] -- COMMAND [ARGS...]
       Run a command and track it until it exits. Keeps its output and exit code.
 
-  buddy report NAME [--status STATUS] [--eta 25m] [--id ID] [--ttl 6h]
+  buddy report NAME [--status STATUS] [--eta 25m] [--progress 40] [--id ID] [--ttl 6h]
       Report a task by hand or from a hook.
       STATUS: working (default), background, waiting, done, error
 
@@ -47,6 +49,7 @@ struct Flags {
     positional: Vec<String>,
     status: String,
     eta: Option<u64>,
+    progress: Option<u8>,
     id: Option<String>,
     ttl: u64,
     name: Option<String>,
@@ -57,6 +60,7 @@ fn parse_flags(args: &[String]) -> Flags {
         positional: Vec::new(),
         status: "working".into(),
         eta: None,
+        progress: None,
         id: None,
         ttl: DEFAULT_TTL_SECS,
         name: None,
@@ -67,6 +71,11 @@ fn parse_flags(args: &[String]) -> Flags {
         match a.as_str() {
             "--status" => f.status = value(),
             "--eta" => f.eta = Some(duration_arg(&value())),
+            "--progress" => {
+                let v = value();
+                let p = v.parse::<u8>().ok().filter(|p| *p <= 100);
+                f.progress = Some(p.unwrap_or_else(|| fail(&format!("progress must be 0 to 100, not '{v}'"))));
+            }
             "--id" => f.id = Some(value()),
             "--ttl" => f.ttl = duration_arg(&value()),
             "--name" => f.name = Some(value()),
@@ -91,6 +100,7 @@ fn report(args: &[String]) -> ExitCode {
         pid: None,
         proc_start: None,
         eta_ms: f.eta.map(|s| now + s * 1000),
+        progress: f.progress,
         updated_ms: now,
         ttl_secs: f.ttl,
     };
@@ -121,6 +131,7 @@ fn run(args: &[String]) -> ExitCode {
         pid: Some(pid),
         proc_start: NativeProbe::new().start_time(pid),
         eta_ms: f.eta.map(|s| now + s * 1000),
+        progress: f.progress,
         updated_ms: now,
         ttl_secs: 7 * 24 * 3600, // Ends with the process, not with a timer.
     };
@@ -134,6 +145,7 @@ fn run(args: &[String]) -> ExitCode {
     r.pid = None;
     r.proc_start = None;
     r.eta_ms = None;
+    r.progress = None;
     r.updated_ms = now_ms();
     r.ttl_secs = FINISHED_TTL_SECS;
     let _ = reports::write(&dir, &r);
@@ -142,13 +154,17 @@ fn run(args: &[String]) -> ExitCode {
 
 fn status() -> ExitCode {
     let now = now_ms();
-    let entries = collect(&NativeProbe::new(), &[], now);
+    let mut entries = collect(&NativeProbe::new(), &[], now);
+    if Settings::load().session_details {
+        Insights::new().enrich(&mut entries, &paths::claude_projects_dir());
+    }
     if entries.is_empty() {
         println!("Nothing is being tracked.");
     }
     for e in &entries {
         let eta = e.eta_ms.map(|t| format!(", {}", eta_text(t, now))).unwrap_or_default();
-        println!("{:<14} {:<14} {}{}", e.activity.label(), e.source, e.name, eta);
+        let pct = e.progress.map(|p| format!(", about {p}%")).unwrap_or_default();
+        println!("{:<14} {:<14} {}{}{}", e.activity.label(), e.source, e.name, pct, eta);
     }
     ExitCode::SUCCESS
 }

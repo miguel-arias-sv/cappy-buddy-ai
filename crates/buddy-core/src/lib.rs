@@ -1,15 +1,18 @@
-//! Shared logic for AI service buddy: what is running, how it is doing, and how to draw it.
+//! Shared logic for Cappy Buddy: what is running, how it is doing, and how to draw it.
 //!
 //! Everything here is independent of any windowing system, so each desktop shell stays thin.
 
+pub mod bubble;
+pub mod history;
 pub mod model;
 pub mod paths;
 pub mod platform;
+pub mod settings;
 pub mod sources;
 pub mod sprite;
 pub mod track;
 
-pub use model::{Activity, Entry, Mood};
+pub use model::{Activity, Detail, Entry, Mood};
 pub use platform::{NativeProbe, ProcessProbe};
 
 /// Milliseconds since the Unix epoch.

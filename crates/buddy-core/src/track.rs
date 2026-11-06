@@ -29,6 +29,9 @@ pub struct Update {
 struct Seen {
     activity: Activity,
     started_ms: u64,
+    changed_ms: u64,
+    /// True when this run began while we were watching, so `started_ms` is exact.
+    saw_start: bool,
 }
 
 #[derive(Default)]
@@ -54,7 +57,15 @@ impl Tracker {
                 Some(o) if working_before && e.activity.is_active() => o.started_ms,
                 _ => now,
             };
-            next.insert(e.id.clone(), Seen { activity: e.activity, started_ms });
+            let changed_ms = match old {
+                Some(o) if was == Some(e.activity) => o.changed_ms,
+                _ => now,
+            };
+            let saw_start = match old {
+                Some(o) if working_before && e.activity.is_active() => o.saw_start,
+                _ => self.primed,
+            };
+            next.insert(e.id.clone(), Seen { activity: e.activity, started_ms, changed_ms, saw_start });
             if was == Some(e.activity) {
                 continue;
             }
@@ -80,6 +91,21 @@ impl Tracker {
         up
     }
 
+    /// When this entry's current run of activity began.
+    pub fn started_ms(&self, id: &str) -> Option<u64> {
+        self.seen.get(id).map(|s| s.started_ms)
+    }
+
+    /// True when this run began while the tracker was watching.
+    pub fn saw_start(&self, id: &str) -> bool {
+        self.seen.get(id).is_some_and(|s| s.saw_start)
+    }
+
+    /// When this entry entered its current state.
+    pub fn changed_ms(&self, id: &str) -> Option<u64> {
+        self.seen.get(id).map(|s| s.changed_ms)
+    }
+
     pub fn mood(&self, entries: &[Entry], now: u64) -> Mood {
         let mood = mood_for(entries);
         if now < self.happy_until && matches!(mood, Mood::Sleep | Mood::Unknown) {
@@ -95,7 +121,7 @@ mod tests {
     use super::*;
 
     fn e(activity: Activity) -> Vec<Entry> {
-        vec![Entry { id: "a".into(), source: "test", name: "Job".into(), activity, eta_ms: None }]
+        vec![Entry::new("a".into(), "test", "Job".into(), activity)]
     }
 
     #[test]

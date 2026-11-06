@@ -15,5 +15,4 @@ windows-sys = "0.59"
 opt-level = "s"
 lto = true
 codegen-units = 1
-panic = "abort"
 strip = true
