@@ -1,0 +1,13 @@
+[package]
+name = "buddy-cli"
+description = "Report any task or agent to AI service buddy"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "buddy"
+path = "src/main.rs"
+
+[dependencies]
+buddy-core = { path = "../buddy-core" }
