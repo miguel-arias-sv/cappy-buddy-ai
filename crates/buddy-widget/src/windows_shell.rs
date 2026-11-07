@@ -559,7 +559,7 @@ unsafe fn paint_panel(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
 }
 
 /// Sleeps in the kernel until the folder changes, then asks the window to rescan.
-fn watch(dir: PathBuf, hwnd: isize) {
+fn watch(dir: PathBuf, subtree: bool, hwnd: isize) {
     unsafe {
         let wdir = wide(&dir.to_string_lossy());
         let h = CreateFileW(
@@ -581,7 +581,7 @@ fn watch(dir: PathBuf, hwnd: isize) {
                 h,
                 buf.as_mut_ptr() as *mut c_void,
                 (buf.len() * 4) as u32,
-                0,
+                i32::from(subtree),
                 FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_SIZE,
                 &mut got,
                 null_mut(),
@@ -683,7 +683,9 @@ pub fn run() {
         .and_then(|m| parse_mood(m));
     let data = paths::data_dir();
     let reports = paths::reports_dir();
+    let agy_sessions = paths::antigravity_sessions_dir();
     let _ = fs::create_dir_all(&reports);
+    let _ = fs::create_dir_all(&agy_sessions);
     log_panics(data.join("crash.log"));
     let settings = Settings::load();
 
@@ -798,8 +800,13 @@ pub fn run() {
         SetTimer(hwnd, T_LIVE, LIVENESS_MS, None);
 
         let handle = hwnd as isize;
-        for dir in [paths::claude_sessions_dir(), reports] {
-            std::thread::spawn(move || watch(dir, handle));
+        for (dir, subtree) in [
+            (paths::claude_sessions_dir(), false),
+            (reports, false),
+            (agy_sessions, false),
+            (paths::antigravity_brain_dir(), true),
+        ] {
+            std::thread::spawn(move || watch(dir, subtree, handle));
         }
         if details {
             load_history(handle);

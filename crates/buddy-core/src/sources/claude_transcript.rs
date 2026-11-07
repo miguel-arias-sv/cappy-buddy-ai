@@ -246,10 +246,11 @@ pub fn find_transcript(projects: &Path, session_id: &str) -> Option<PathBuf> {
     fs::read_dir(projects).ok()?.flatten().map(|d| d.path().join(&file)).find(|p| p.is_file())
 }
 
-/// Adds task-list detail to active Claude Code entries.
+/// Adds task-list detail to active Claude Code and Antigravity entries.
 #[derive(Default)]
 pub struct Insights {
     followers: HashMap<String, Follower>,
+    antigravity: crate::sources::antigravity::AgInsights,
 }
 
 impl Insights {
@@ -258,9 +259,13 @@ impl Insights {
     }
 
     pub fn enrich(&mut self, entries: &mut [Entry], projects: &Path) {
-        let live: HashSet<String> = entries.iter().filter_map(|e| e.session_id.clone()).collect();
+        let live: HashSet<String> = entries
+            .iter()
+            .filter(|e| e.source != crate::sources::antigravity::SOURCE)
+            .filter_map(|e| e.session_id.clone())
+            .collect();
         self.followers.retain(|id, _| live.contains(id));
-        for e in entries.iter_mut() {
+        for e in entries.iter_mut().filter(|e| e.source != crate::sources::antigravity::SOURCE) {
             let Some(id) = e.session_id.clone() else { continue };
             if !e.activity.is_active() && e.activity != Activity::Idle {
                 continue;
@@ -276,6 +281,7 @@ impl Insights {
                 e.progress = f.percent();
             }
         }
+        self.antigravity.enrich(entries, &crate::paths::antigravity_brain_dir());
     }
 }
 

@@ -41,11 +41,17 @@ pub fn turn_durations(path: &Path) -> Vec<u32> {
             continue;
         }
         let Ok(v) = serde_json::from_slice::<Value>(&line) else { continue };
-        let Some(ms) = v["timestamp"].as_str().and_then(parse_timestamp_ms) else { continue };
-        if is_new_prompt(&v) {
+        let Some(ms) = v["timestamp"]
+            .as_str()
+            .or_else(|| v["created_at"].as_str())
+            .and_then(parse_timestamp_ms)
+        else {
+            continue;
+        };
+        if is_new_prompt(&v) || v["type"] == "USER_INPUT" {
             finish(turn.take(), &mut out);
             turn = Some((ms, ms));
-        } else if v["type"] == "assistant" && v["isSidechain"] != true {
+        } else if (v["type"] == "assistant" && v["isSidechain"] != true) || v["source"] == "MODEL" {
             if let Some(t) = turn.as_mut() {
                 t.1 = ms;
             }
@@ -107,6 +113,22 @@ pub fn load(projects: &Path, cache: &Path) -> Estimator {
         };
         all.extend_from_slice(&durations);
         files.insert(name, json!({ "len": len, "turns": durations }));
+    }
+    let agy_brain = crate::paths::antigravity_brain_dir();
+    for item in fs::read_dir(&agy_brain).into_iter().flatten().flatten() {
+        let id = item.file_name().to_string_lossy().into_owned();
+        let path = item.path().join(".system_generated").join("logs").join("transcript.jsonl");
+        let Ok(meta) = fs::metadata(&path) else { continue };
+        let len = meta.len();
+        let key = format!("agy-{id}.jsonl");
+        let known = &old[&key];
+        let durations: Vec<u32> = if known["len"].as_u64() == Some(len) {
+            known["turns"].as_array().into_iter().flatten().filter_map(|t| t.as_u64()).map(|t| t as u32).collect()
+        } else {
+            turn_durations(&path)
+        };
+        all.extend_from_slice(&durations);
+        files.insert(key, json!({ "len": len, "turns": durations }));
     }
     if let Some(dir) = cache.parent() {
         let _ = fs::create_dir_all(dir);

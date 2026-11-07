@@ -26,6 +26,11 @@ pub fn now_ms() -> u64 {
 /// Collect entries from every source.
 pub fn collect(probe: &dyn ProcessProbe, previous: &[Entry], now: u64) -> Vec<Entry> {
     let mut entries = sources::claude_code::read(&paths::claude_sessions_dir(), probe, previous);
+    entries.extend(sources::antigravity::read(
+        &paths::antigravity_sessions_dir(),
+        &paths::antigravity_brain_dir(),
+        now,
+    ));
     entries.extend(sources::reports::read(&paths::reports_dir(), probe, now));
     entries.sort_by(|a, b| a.id.cmp(&b.id));
     entries

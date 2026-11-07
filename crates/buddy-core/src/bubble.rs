@@ -147,8 +147,12 @@ pub fn panel(entries: &[Entry], tracker: &Tracker, est: Option<&Estimator>, now:
         }
         let old = detail_is_old(e, tracker);
         let step = e.detail.step.as_ref().filter(|_| !old).map(|s| {
-            let number = e.detail.steps_done + 1;
-            format!("Step {} of {}: {s}", number.min(e.detail.steps_total), e.detail.steps_total)
+            if e.detail.steps_total > 0 {
+                let number = e.detail.steps_done + 1;
+                format!("Step {} of {}: {s}", number.min(e.detail.steps_total), e.detail.steps_total)
+            } else {
+                s.clone()
+            }
         });
         let latest = e.detail.latest.clone().filter(|_| !old);
         items.push(PanelItem { title: e.name.clone(), status, step, latest });

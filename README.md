@@ -37,6 +37,7 @@ Early, version 0.1, **Windows only so far**. macOS is next. Install it by buildi
 | Tool | How | Tested |
 |---|---|---|
 | Claude Code, including the desktop app | Automatic, nothing to install | Yes, on Windows |
+| Google Antigravity (sessions & subagents) | Automatic from transcripts + `task.md`, plus optional `buddy agy-hook` | Yes, on Windows |
 | Any command or script | `buddy run` | Yes |
 | Any agent or tool with hooks | `buddy report` | Command tested, specific tools not yet |
 

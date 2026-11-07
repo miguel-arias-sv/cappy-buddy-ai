@@ -22,6 +22,9 @@ buddy: tell the capybara what is going on
 
   buddy status
       List everything being tracked.
+
+  buddy agy-hook EVENT
+      Handle an Antigravity lifecycle hook payload from stdin.
 ";
 
 fn fail(msg: &str) -> ! {
@@ -182,6 +185,19 @@ fn main() -> ExitCode {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(e) => fail(&format!("couldn't clear {id}: {e}")),
             }
+        }
+        Some("agy-hook") => {
+            let event = rest.first().map(String::as_str).unwrap_or("");
+            let mut input = String::new();
+            let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut input);
+            let out = buddy_core::sources::antigravity::handle_hook_stdin(
+                &paths::antigravity_sessions_dir(),
+                event,
+                &input,
+                now_ms(),
+            );
+            println!("{out}");
+            ExitCode::SUCCESS
         }
         Some("help" | "--help" | "-h") | None => {
             print!("{HELP}");

@@ -17,9 +17,19 @@ pub fn claude_projects_dir() -> PathBuf {
     home().join(".claude").join("projects")
 }
 
+/// Antigravity's conversation folders, each holding a transcript and optional task list.
+pub fn antigravity_brain_dir() -> PathBuf {
+    home().join(".gemini").join("antigravity").join("brain")
+}
+
 /// This app's own data folder.
 pub fn data_dir() -> PathBuf {
     home().join(".cappy-buddy-ai")
+}
+
+/// Where Antigravity hooks write live session status records.
+pub fn antigravity_sessions_dir() -> PathBuf {
+    data_dir().join("antigravity")
 }
 
 /// Where `buddy report` and `buddy run` leave their task files.
