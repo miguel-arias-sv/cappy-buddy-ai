@@ -32,6 +32,26 @@ pub fn claude_limits_file() -> PathBuf {
     data_dir().join("claude-limits.json")
 }
 
+/// The Claude desktop app's own usage history, wherever this install keeps it.
+pub fn claude_usage_history_files() -> Vec<PathBuf> {
+    const NAME: &str = "plan-usage-history.json";
+    let env = |k: &str| std::env::var_os(k).map(PathBuf::from);
+    let children = |dir: PathBuf| std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path());
+    let mut found = Vec::new();
+    if let Some(local) = env("LOCALAPPDATA") {
+        found.extend(children(local.join("Claude-Data")).map(|d| d.join(NAME)));
+        let store = children(local.join("Packages"))
+            .filter(|d| d.file_name().is_some_and(|n| n.to_string_lossy().starts_with("Claude_")));
+        found.extend(store.map(|d| d.join("LocalCache").join("Roaming").join("Claude").join(NAME)));
+    }
+    if let Some(roaming) = env("APPDATA") {
+        found.push(roaming.join("Claude").join(NAME));
+    }
+    found.push(home().join("Library").join("Application Support").join("Claude").join(NAME));
+    found.retain(|f| f.is_file());
+    found
+}
+
 /// Where Antigravity hooks write live session status records.
 pub fn antigravity_sessions_dir() -> PathBuf {
     data_dir().join("antigravity")

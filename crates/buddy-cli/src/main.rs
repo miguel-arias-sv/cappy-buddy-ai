@@ -222,6 +222,13 @@ fn status() -> ExitCode {
         let pct = e.progress.map(|p| format!(", about {p}%")).unwrap_or_default();
         println!("{:<14} {:<14} {}{}{}", e.activity.label(), e.source, e.name, pct, eta);
     }
+    if Settings::load().plan_limits {
+        let history = paths::claude_usage_history_files();
+        let limits = buddy_core::sources::claude_limits::latest(&paths::claude_limits_file(), &history, now);
+        for line in limits.iter().flat_map(|l| l.lines(now)) {
+            println!("{line}");
+        }
+    }
     ExitCode::SUCCESS
 }
 

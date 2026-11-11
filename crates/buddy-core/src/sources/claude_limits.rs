@@ -1,8 +1,12 @@
 //! Claude's plan limits: the 5-hour and weekly windows.
 //!
-//! Claude Code hands these to a status line command, which is the only documented place they
-//! appear. `buddy claude-statusline` saves them here, and the hover panel reads them back. Nothing
-//! is fetched: if no status line runs, there is simply nothing to show.
+//! Two local sources, and whichever is newer wins:
+//! - Claude Code hands the limits to a status line command, the only documented place they appear.
+//!   `buddy claude-statusline` saves them, which covers terminal sessions.
+//! - The Claude desktop app keeps a small history of its own, `plan-usage-history.json`. It is
+//!   undocumented, and the app only adds to it often after its usage panel has been opened.
+//!
+//! Nothing is fetched and no sign-in is read. With neither source there is nothing to show.
 
 use serde_json::{json, Value};
 use std::fs;
@@ -23,6 +27,8 @@ pub struct Limits {
     pub seven_day: Option<Window>,
     /// When these figures were handed over.
     pub fetched_ms: u64,
+    /// True when they come from the desktop app's history, which the person can refresh.
+    pub from_desktop: bool,
 }
 
 fn window(v: &Value) -> Option<Window> {
@@ -70,8 +76,41 @@ pub fn read(path: &Path, now: u64) -> Option<Limits> {
         five_hour: live(window(&v["five_hour"])),
         seven_day: live(window(&v["seven_day"])),
         fetched_ms: v["fetched_ms"].as_u64()?,
+        from_desktop: false,
     };
     (limits.five_hour.is_some() || limits.seven_day.is_some()).then_some(limits)
+}
+
+const FIVE_HOURS_MS: u64 = 5 * 3_600_000;
+const SEVEN_DAYS_MS: u64 = 7 * 24 * 3_600_000;
+
+/// The newest reading in the desktop app's history. It carries no reset times, so a reading
+/// older than its own window says nothing about the current one and is dropped.
+pub fn read_history(path: &Path, now: u64) -> Option<Limits> {
+    let v: Value = serde_json::from_str(&fs::read_to_string(path).ok()?).ok()?;
+    let newest = v["samples"].as_array()?.iter().max_by_key(|s| s["t"].as_u64().unwrap_or(0))?;
+    let fetched_ms = newest["t"].as_u64()?;
+    let age = now.saturating_sub(fetched_ms);
+    let percent = |key: &str, window_ms: u64| {
+        let p = newest["u"][key].as_f64().filter(|_| age < window_ms)?;
+        Some(Window { percent: p.round().clamp(0.0, 100.0) as u8, resets_secs: 0 })
+    };
+    let limits = Limits {
+        five_hour: percent("fh", FIVE_HOURS_MS),
+        seven_day: percent("sd", SEVEN_DAYS_MS),
+        fetched_ms,
+        from_desktop: true,
+    };
+    (limits.five_hour.is_some() || limits.seven_day.is_some()).then_some(limits)
+}
+
+/// The most recent figures from either source.
+pub fn latest(statusline_file: &Path, history_files: &[std::path::PathBuf], now: u64) -> Option<Limits> {
+    history_files
+        .iter()
+        .filter_map(|f| read_history(f, now))
+        .chain(read(statusline_file, now))
+        .max_by_key(|l| l.fetched_ms)
 }
 
 /// A rough span: minutes, then hours, then days.
@@ -86,6 +125,8 @@ fn span(ms: u64) -> String {
 
 /// How old the figures may be before the panel says so.
 const FRESH_MS: u64 = 10 * 60_000;
+/// The desktop app adds a reading about every 15 minutes while it is sampling.
+const STALE_MS: u64 = 30 * 60_000;
 
 impl Limits {
     /// Lines for the top of the hover panel.
@@ -105,6 +146,9 @@ impl Limits {
         let age = now.saturating_sub(self.fetched_ms);
         if age > FRESH_MS {
             out.push(format!("Limits as of {} ago", span(age)));
+        }
+        if self.from_desktop && age > STALE_MS {
+            out.push("Open Usage in Claude's settings to refresh".into());
         }
         out
     }
@@ -155,6 +199,55 @@ mod tests {
         save(&f, r#"{"model":{"id":"x"}}"#, 10_060_000).unwrap();
         save(&f, "not json", 10_070_000).unwrap();
         assert_eq!(read(&f, 10_070_000).unwrap().fetched_ms, 10_000_000);
+    }
+
+    fn history(tag: &str, body: &str) -> PathBuf {
+        let f = file(tag).with_file_name("plan-usage-history.json");
+        fs::create_dir_all(f.parent().unwrap()).unwrap();
+        fs::write(&f, body).unwrap();
+        f
+    }
+
+    const HOUR: u64 = 3_600_000;
+    const HISTORY: &str = r#"{"version":2,"samples":[
+        {"t":7200000,"org":"o","u":{"fh":45,"sd":62,"xu":0}},
+        {"t":3600000,"org":"o","u":{"fh":14,"sd":44,"xu":0}}]}"#;
+
+    #[test]
+    fn desktop_history_gives_the_newest_reading() {
+        let f = history("hist", HISTORY);
+        let l = read_history(&f, 2 * HOUR + 60_000).unwrap();
+        assert_eq!((l.five_hour.unwrap().percent, l.seven_day.unwrap().percent), (45, 62));
+        assert_eq!(l.lines(2 * HOUR + 60_000), ["5-hour limit: 45% used", "Weekly limit: 62% used"]);
+        assert_eq!(
+            l.lines(5 * HOUR),
+            [
+                "5-hour limit: 45% used",
+                "Weekly limit: 62% used",
+                "Limits as of 3 h ago",
+                "Open Usage in Claude's settings to refresh"
+            ]
+        );
+    }
+
+    #[test]
+    fn an_old_reading_loses_its_five_hour_figure_then_everything() {
+        let f = history("old", HISTORY);
+        let l = read_history(&f, 8 * HOUR).unwrap();
+        assert_eq!((l.five_hour, l.seven_day.map(|w| w.percent)), (None, Some(62)));
+        assert!(read_history(&f, 8 * 24 * HOUR).is_none());
+        assert!(read_history(&history("odd", r#"{"samples":"no"}"#), 1).is_none());
+    }
+
+    #[test]
+    fn the_newer_source_wins() {
+        let status = file("both");
+        let hist = history("both-h", HISTORY);
+        save(&status, PAYLOAD, 10_000_000).unwrap();
+        // The status line reading is newer than the history's last sample.
+        assert!(!latest(&status, std::slice::from_ref(&hist), 10_000_000).unwrap().from_desktop);
+        // Without it, the history is used.
+        assert!(latest(&file("gone"), &[hist], 10_000_000).unwrap().from_desktop);
     }
 
     #[test]

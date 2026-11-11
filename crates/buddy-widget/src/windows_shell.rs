@@ -52,6 +52,7 @@ const AC_SRC_ALPHA: u8 = 1;
 const MENU_TOGGLE: i32 = 1;
 const MENU_QUIT: i32 = 2;
 const MENU_DETAILS: i32 = 3;
+const MENU_LIMITS: i32 = 4;
 
 const PANEL_WIDTH: i32 = 360;
 const PANEL_PAD: i32 = 14;
@@ -290,6 +291,9 @@ impl App {
         AppendMenuW(m, MF_STRING, MENU_TOGGLE as usize, label.as_ptr());
         let check = if self.settings.session_details { MF_CHECKED } else { MF_UNCHECKED };
         AppendMenuW(m, MF_STRING | check, MENU_DETAILS as usize, details.as_ptr());
+        let limits = wide("Show Claude limits");
+        let check = if self.settings.plan_limits { MF_CHECKED } else { MF_UNCHECKED };
+        AppendMenuW(m, MF_STRING | check, MENU_LIMITS as usize, limits.as_ptr());
         AppendMenuW(m, MF_STRING, MENU_QUIT as usize, quit.as_ptr());
         let mut pt = POINT { x: 0, y: 0 };
         GetCursorPos(&mut pt);
@@ -307,6 +311,10 @@ impl App {
                 self.insights = Insights::new();
                 self.scan();
             }
+            MENU_LIMITS => {
+                self.settings.plan_limits = !self.settings.plan_limits;
+                self.settings.save();
+            }
             _ => {}
         }
     }
@@ -322,8 +330,11 @@ impl App {
         let (items, idle) = bubble::panel(&self.entries, &self.tracker, ESTIMATOR.get(), now_ms());
         let mut out = Vec::new();
         let now = now_ms();
-        if let Some(limits) = claude_limits::read(&paths::claude_limits_file(), now) {
-            out.extend(limits.lines(now).into_iter().map(|l| (l, Ink::Dim)));
+        if self.settings.plan_limits {
+            let history = paths::claude_usage_history_files();
+            if let Some(limits) = claude_limits::latest(&paths::claude_limits_file(), &history, now) {
+                out.extend(limits.lines(now).into_iter().map(|l| (l, Ink::Dim)));
+            }
         }
         if items.is_empty() {
             out.push(("All quiet".to_string(), Ink::Title));

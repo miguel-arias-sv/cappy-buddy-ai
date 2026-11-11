@@ -27,7 +27,8 @@ limits and, later, their calendar. Cappy Buddy doesn't pick for you.
 |---|---|---|---|---|
 | Agent status | On, it is the base | Claude Code's and Antigravity's session files | Stays in memory | Moods, badge, alerts |
 | Session details | On, untick it in the menu | Your local transcripts and Antigravity's `task.md` | Stays on your computer | Percentage, time left, latest message |
-| Claude plan limits | Off | What Claude Code hands to a status line | A small file on your computer | Your 5-hour and weekly usage in the panel |
+| Claude plan limits | On, untick it in the menu | The Claude desktop app's own usage history file | Stays in memory | Your 5-hour and weekly usage in the panel |
+| Claude plan limits from the terminal | Off | What Claude Code hands to a status line | A small file on your computer | The same, with reset times, for terminal sessions |
 | Antigravity hooks | Off | Antigravity's hook events | A small file on your computer | Sharper Antigravity status |
 | Reports from other tools | Off, until something calls `buddy` | Only what that tool sends | A small file on your computer | Any job or agent on the capybara |
 
@@ -138,19 +139,29 @@ updates disappears after 6 hours, or after the time you pass in `--ttl`.
 
 ## Claude plan limits
 
-The hover panel can show how much of Claude's 5-hour and weekly limits you have used. Claude Code
-only hands these figures to a status line command, so add one to `~/.claude/settings.json`:
+The top of the hover panel shows how much of Claude's 5-hour and weekly limits you have used, and
+how old those figures are. `buddy status` prints the same lines. To hide them, right-click the
+capybara and untick **Show Claude limits**. There are two sources, and the newer one wins.
+
+**The Claude desktop app.** It keeps a small history file of its own, `plan-usage-history.json`,
+and Cappy Buddy reads the latest entry. Nothing to set up. The catch: the app adds to that file
+often only for about a day after you open **Usage** in its settings, so the figures can be hours
+old. When they are, the panel says so and suggests opening Usage. The file has no reset times, and
+it is undocumented, so a Claude update may change it. Tested on Windows, November 2026.
+
+**Claude Code in a terminal.** Claude Code hands the limits, with their reset times, to a status
+line command. Add one to `~/.claude/settings.json`:
 
 ```json
 "statusLine": { "type": "command", "command": "buddy claude-statusline" }
 ```
 
-It prints nothing, so your status line stays empty. The figures update after each reply in a
-terminal session, and the panel says how old they are.
+It prints nothing, so your status line stays empty, and the figures update after each reply. The
+desktop app doesn't run status line commands, so this only helps terminal sessions. Tested with
+sample data only.
 
-**The Claude desktop app doesn't run status line commands** (tested on Windows, November 2026), so
-sessions there never update them. Reading the figures another way would mean using Claude's own
-saved sign-in, which Anthropic doesn't offer to other apps, so Cappy Buddy doesn't do it.
+Cappy Buddy doesn't read Claude's saved sign-in or your browser's cookies to fetch these figures,
+as some tools do. Anthropic doesn't offer that to other apps.
 
 ## What each choice touches
 
@@ -172,8 +183,9 @@ transcripts, and you lose the percentage, the time estimate and the message in t
 status keeps working, though for Antigravity it is rougher: it then relies on `buddy agy-hook` and
 on when the transcript last changed.
 
-**Claude plan limits.** Two percentages and their reset times, in
-`~/.cappy-buddy-ai/claude-limits.json`. Remove the status line entry to stop.
+**Claude plan limits.** From the desktop app's history file, two percentages and a time, read when
+you open the panel and not saved. From a status line, two percentages and their reset times, saved
+in `~/.cappy-buddy-ai/claude-limits.json`; remove the status line entry to stop.
 
 **Its own log.** `~/.cappy-buddy-ai/activity.log` holds session names and states only.
 
