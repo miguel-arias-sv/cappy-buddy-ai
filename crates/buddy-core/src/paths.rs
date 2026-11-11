@@ -27,6 +27,11 @@ pub fn data_dir() -> PathBuf {
     home().join(".cappy-buddy-ai")
 }
 
+/// Claude's plan limits, saved by `buddy claude-statusline`.
+pub fn claude_limits_file() -> PathBuf {
+    data_dir().join("claude-limits.json")
+}
+
 /// Where Antigravity hooks write live session status records.
 pub fn antigravity_sessions_dir() -> PathBuf {
     data_dir().join("antigravity")

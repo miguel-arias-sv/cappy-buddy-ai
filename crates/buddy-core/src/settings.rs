@@ -14,7 +14,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { session_details: true, hover_ms: 5_000 }
+        Settings { session_details: true, hover_ms: 3_000 }
     }
 }
 

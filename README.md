@@ -8,6 +8,34 @@ when the tool itself has gone quiet.
 Long agent runs often give no feedback, and pop-ups sometimes never arrive. The capybara stays in
 view and always shows a state, so you can tell at a glance whether to keep waiting or step in.
 
+## You choose
+
+Some people want a helper that touches nothing. Others want one that knows their sessions, their
+limits and, later, their calendar. Cappy Buddy doesn't pick for you.
+
+- **It starts small.** The base only watches which agents are running, from files already on your
+  computer.
+- **Everything beyond that is a choice.** Each extra says what it reads, where that goes and what
+  you get for it. You can turn it on or off at any time.
+- **Private and convenient are both fine.** An extra that signs in or connects to a service is
+  allowed to exist. It is never switched on for you, and the capybara works without it.
+- **It tells you the limits.** If something is rough, untested or can't be done, it says so.
+
+### Your choices today
+
+| Choice | Starts | What it reads | Where it goes | What you get |
+|---|---|---|---|---|
+| Agent status | On, it is the base | Claude Code's and Antigravity's session files | Stays in memory | Moods, badge, alerts |
+| Session details | On, untick it in the menu | Your local transcripts and Antigravity's `task.md` | Stays on your computer | Percentage, time left, latest message |
+| Claude plan limits | Off | What Claude Code hands to a status line | A small file on your computer | Your 5-hour and weekly usage in the panel |
+| Antigravity hooks | Off | Antigravity's hook events | A small file on your computer | Sharper Antigravity status |
+| Reports from other tools | Off, until something calls `buddy` | Only what that tool sends | A small file on your computer | Any job or agent on the capybara |
+
+**Today nothing in Cappy Buddy connects to the internet.** Choices that do, such as reading a
+calendar after you sign in, are planned as separate parts you add yourself. See the roadmap.
+
+## What it shows
+
 | Mood | Meaning |
 |---|---|
 | Sleeping | Nothing is running |
@@ -22,7 +50,7 @@ view and always shows a state, so you can tell at a glance whether to keep waiti
 it, up to the point the agent stops, whether it finished or needs you. With several sessions, it
 follows the one you have waited on longest.
 
-**Keep the mouse on it for 5 seconds** to see each active session's current step and latest message.
+**Keep the mouse on it for 3 seconds** to see each active session's current step and latest message.
 Move away and the panel disappears.
 
 The badge counts what is active. The capybara also lives in the system tray, and sends a desktop
@@ -108,27 +136,46 @@ buddy report "Refactor parser" --id my-agent-task --status done
 Give each agent its own `--id`, so two agents never overwrite each other's task. A report nobody
 updates disappears after 6 hours, or after the time you pass in `--ttl`.
 
-## Privacy
+## Claude plan limits
 
-It makes no network connections, and everything stays on your computer.
+The hover panel can show how much of Claude's 5-hour and weekly limits you have used. Claude Code
+only hands these figures to a status line command, so add one to `~/.claude/settings.json`:
 
-To show progress it reads your local Claude Code and Antigravity transcripts, which also contain
-your prompts, plus Antigravity's `task.md` checklists:
+```json
+"statusLine": { "type": "command", "command": "buddy claude-statusline" }
+```
+
+It prints nothing, so your status line stays empty. The figures update after each reply in a
+terminal session, and the panel says how old they are.
+
+**The Claude desktop app doesn't run status line commands** (tested on Windows, November 2026), so
+sessions there never update them. Reading the figures another way would mean using Claude's own
+saved sign-in, which Anthropic doesn't offer to other apps, so Cappy Buddy doesn't do it.
+
+## What each choice touches
+
+Nothing here is sent anywhere. This is what the choices above read and keep on your computer.
+
+**Session details.** To show progress it reads your local Claude Code and Antigravity transcripts,
+which also contain your prompts, plus Antigravity's `task.md` checklists:
 
 - **Task list and latest message:** read only for active sessions, held in memory, shown only in the
-  hover panel, and never saved or sent.
+  hover panel, and never saved.
 - **Timestamps:** used to learn how long turns take. Only those durations are saved, in
   `~/.cappy-buddy-ai/turn-history.json`.
 - **Your prompts:** skipped over, never kept or shown. The exception is Antigravity, whose sessions
   are titled with the first line of your first prompt, shortened. That title appears in the panel
   and alerts, and is saved in the log below.
 
-Its own log, `~/.cappy-buddy-ai/activity.log`, holds session names and states only.
-
-To turn this off, right-click the capybara and untick **Read session details**. It then stops opening
+To turn it off, right-click the capybara and untick **Read session details**. It then stops opening
 transcripts, and you lose the percentage, the time estimate and the message in the panel. Session
 status keeps working, though for Antigravity it is rougher: it then relies on `buddy agy-hook` and
 on when the transcript last changed.
+
+**Claude plan limits.** Two percentages and their reset times, in
+`~/.cappy-buddy-ai/claude-limits.json`. Remove the status line entry to stop.
+
+**Its own log.** `~/.cappy-buddy-ai/activity.log` holds session names and states only.
 
 ## How it works
 
@@ -144,8 +191,12 @@ activities.
 
 ## Roadmap
 
-- Estimates declared by agents on long jobs
-- A "possibly stuck" warning
+- A first-run screen and a menu where you tick the parts you want, and download only those
+- Calendar reminders, from a private calendar link or by signing in, as you prefer
+- Finding and opening your documents by context
+- Optional AI for summaries and advice: none, a model on your computer, or your own key
+- A notice when you reach a Claude limit, with the time it resets
+- Estimates declared by agents on long jobs, and a "possibly stuck" warning
 - macOS menu bar version
 - Adapters for more agents
 - More characters

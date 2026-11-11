@@ -6,6 +6,7 @@ use buddy_core::bubble::{self, Bubble, PanelItem};
 use buddy_core::history::{self, Estimator};
 use buddy_core::model::{active_count, eta_text};
 use buddy_core::settings::Settings;
+use buddy_core::sources::claude_limits;
 use buddy_core::sources::claude_transcript::Insights;
 use buddy_core::sprite::{self, Canvas, ART_H, ART_W};
 use buddy_core::track::{Alert, Tracker};
@@ -320,6 +321,10 @@ impl App {
     fn panel_content(&self) -> Vec<(String, Ink)> {
         let (items, idle) = bubble::panel(&self.entries, &self.tracker, ESTIMATOR.get(), now_ms());
         let mut out = Vec::new();
+        let now = now_ms();
+        if let Some(limits) = claude_limits::read(&paths::claude_limits_file(), now) {
+            out.extend(limits.lines(now).into_iter().map(|l| (l, Ink::Dim)));
+        }
         if items.is_empty() {
             out.push(("All quiet".to_string(), Ink::Title));
         }

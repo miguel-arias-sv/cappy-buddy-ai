@@ -2,5 +2,6 @@
 
 pub mod antigravity;
 pub mod claude_code;
+pub mod claude_limits;
 pub mod claude_transcript;
 pub mod reports;

@@ -28,6 +28,9 @@ buddy: tell the capybara what is going on
 
   buddy agy-hook EVENT
       Handle an Antigravity lifecycle hook payload from stdin.
+
+  buddy claude-statusline
+      Save Claude's plan limits from a Claude Code status line payload on stdin.
 ";
 
 fn fail(msg: &str) -> ! {
@@ -249,6 +252,12 @@ fn main() -> ExitCode {
             );
             println!("{out}");
             ExitCode::SUCCESS
+        }
+        Some("claude-statusline") => {
+            let mut input = String::new();
+            let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut input);
+            let _ = buddy_core::sources::claude_limits::save(&paths::claude_limits_file(), &input, now_ms());
+            ExitCode::SUCCESS // Prints nothing, so Claude Code's own status line stays empty.
         }
         Some("help" | "--help" | "-h") | None => {
             print!("{HELP}");
