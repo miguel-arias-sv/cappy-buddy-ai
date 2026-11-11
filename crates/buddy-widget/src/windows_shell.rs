@@ -137,7 +137,7 @@ fn log_line(path: &Path, line: &str) {
 impl App {
     fn scan(&mut self) {
         let now = now_ms();
-        let mut entries = collect(&NativeProbe::new(), &self.entries, now);
+        let mut entries = collect(&NativeProbe::new(), &self.entries, now, self.settings.session_details);
         if self.settings.session_details {
             self.insights.enrich(&mut entries, &self.projects);
         }

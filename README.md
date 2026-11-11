@@ -37,9 +37,9 @@ Early, version 0.1, **Windows only so far**. macOS is next. Install it by buildi
 | Tool | How | Tested |
 |---|---|---|
 | Claude Code, including the desktop app | Automatic, nothing to install | Yes, on Windows |
-| Google Antigravity (sessions & subagents) | Automatic from transcripts + `task.md`, plus optional `buddy agy-hook` | Yes, on Windows |
+| Google Antigravity | Automatic from transcripts + `task.md`, plus optional `buddy agy-hook` | Sessions on Windows. Hooks and subagents not yet |
 | Any command or script | `buddy run` | Yes |
-| Any agent or tool with hooks | `buddy report` | Command tested, specific tools not yet |
+| Any other agent or tool | `buddy start` and `buddy report` | Commands tested, specific tools not yet |
 
 Dedicated adapters for other agents are on the roadmap. Until then, `buddy` works with anything that
 can run a command.
@@ -64,8 +64,12 @@ You need [Rust](https://rustup.rs).
 cargo build --release
 ```
 
-This produces `buddy-widget` and `buddy` in `target/release`. Start `buddy-widget` to meet the
+This produces `buddy-widget` and `buddy` in `target/release`. Run `buddy start` to meet the
 capybara. Windows 11 may place its tray icon among the hidden icons, where you can pin it.
+
+`buddy start` does nothing if the widget is already running, so a script or an agent can call it
+freely. Windows can't replace a program while it runs, so quit the widget before rebuilding it, and
+run `buddy start` again afterwards.
 
 - **Move it:** drag it anywhere.
 - **Hide, quit or change settings:** right-click it or its tray icon.
@@ -89,25 +93,42 @@ buddy report "Data import" --status done
 ```
 
 Statuses are `working`, `background`, `waiting`, `done` and `error`. Run `buddy status` to list
-everything being tracked.
+everything being tracked. It also tells you when the widget itself isn't running.
+
+### From an agent without an adapter
+
+Any agent that can run a command can use these three lines, from its hooks or its instructions file:
+
+```bash
+buddy start
+buddy report "Refactor parser" --id my-agent-task --status working --progress 40
+buddy report "Refactor parser" --id my-agent-task --status done
+```
+
+Give each agent its own `--id`, so two agents never overwrite each other's task. A report nobody
+updates disappears after 6 hours, or after the time you pass in `--ttl`.
 
 ## Privacy
 
 It makes no network connections, and everything stays on your computer.
 
-To show progress it reads your local Claude Code transcripts, which also contain your prompts:
+To show progress it reads your local Claude Code and Antigravity transcripts, which also contain
+your prompts, plus Antigravity's `task.md` checklists:
 
 - **Task list and latest message:** read only for active sessions, held in memory, shown only in the
   hover panel, and never saved or sent.
 - **Timestamps:** used to learn how long turns take. Only those durations are saved, in
   `~/.cappy-buddy-ai/turn-history.json`.
-- **Your prompts:** skipped over, never kept or shown.
+- **Your prompts:** skipped over, never kept or shown. The exception is Antigravity, whose sessions
+  are titled with the first line of your first prompt, shortened. That title appears in the panel
+  and alerts, and is saved in the log below.
 
 Its own log, `~/.cappy-buddy-ai/activity.log`, holds session names and states only.
 
 To turn this off, right-click the capybara and untick **Read session details**. It then stops opening
 transcripts, and you lose the percentage, the time estimate and the message in the panel. Session
-status keeps working.
+status keeps working, though for Antigravity it is rougher: it then relies on `buddy agy-hook` and
+on when the transcript last changed.
 
 ## How it works
 

@@ -9,6 +9,10 @@ impl NativeProbe {
     pub fn new() -> Self {
         NativeProbe
     }
+
+    pub fn running(&self, _exe: &str) -> bool {
+        false
+    }
 }
 
 impl ProcessProbe for NativeProbe {

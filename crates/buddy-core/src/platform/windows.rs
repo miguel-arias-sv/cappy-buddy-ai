@@ -23,6 +23,12 @@ impl NativeProbe {
     pub fn new() -> Self {
         NativeProbe { children: process_tree() }
     }
+
+    /// True when a process with this executable name, such as `buddy-widget.exe`, is running.
+    pub fn running(&self, exe: &str) -> bool {
+        let exe = exe.to_lowercase();
+        self.children.values().flatten().any(|(_, name)| *name == exe)
+    }
 }
 
 impl Default for NativeProbe {

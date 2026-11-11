@@ -21,7 +21,10 @@ buddy: tell the capybara what is going on
       Remove a reported task.
 
   buddy status
-      List everything being tracked.
+      List everything being tracked, and say so if the widget isn't running.
+
+  buddy start
+      Start the widget if it isn't already running. Safe to call any number of times.
 
   buddy agy-hook EVENT
       Handle an Antigravity lifecycle hook payload from stdin.
@@ -155,10 +158,57 @@ fn run(args: &[String]) -> ExitCode {
     ExitCode::from(code.clamp(0, 255) as u8)
 }
 
+const WIDGET: &str = "buddy-widget.exe";
+
+/// Start the widget that sits next to this program, detached so it outlives the caller.
+#[cfg(windows)]
+fn start() -> ExitCode {
+    use std::os::windows::process::CommandExt;
+    use std::process::Stdio;
+    const DETACHED_PROCESS: u32 = 0x8;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x200;
+    const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+
+    if NativeProbe::new().running(WIDGET) {
+        println!("The widget is already running.");
+        return ExitCode::SUCCESS;
+    }
+    let exe = std::env::current_exe().ok().and_then(|p| Some(p.parent()?.join(WIDGET)));
+    let Some(exe) = exe.filter(|p| p.exists()) else {
+        fail(&format!("can't find {WIDGET} next to buddy, build it with cargo build --release"))
+    };
+    let spawn = |flags: u32| {
+        Command::new(&exe)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(flags)
+            .spawn()
+    };
+    // Agents often run commands inside a job that is killed with them. Leave it when allowed.
+    let base = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP;
+    match spawn(base | CREATE_BREAKAWAY_FROM_JOB).or_else(|_| spawn(base)) {
+        Ok(_) => {
+            println!("Started the widget.");
+            ExitCode::SUCCESS
+        }
+        Err(e) => fail(&format!("couldn't start the widget: {e}")),
+    }
+}
+
+#[cfg(not(windows))]
+fn start() -> ExitCode {
+    fail("the widget runs on Windows for now")
+}
+
 fn status() -> ExitCode {
+    if cfg!(windows) && !NativeProbe::new().running(WIDGET) {
+        eprintln!("buddy: the widget isn't running, so none of this is on screen. Start it with: buddy start");
+    }
     let now = now_ms();
-    let mut entries = collect(&NativeProbe::new(), &[], now);
-    if Settings::load().session_details {
+    let details = Settings::load().session_details;
+    let mut entries = collect(&NativeProbe::new(), &[], now, details);
+    if details {
         Insights::new().enrich(&mut entries, &paths::claude_projects_dir());
     }
     if entries.is_empty() {
@@ -179,6 +229,7 @@ fn main() -> ExitCode {
         Some("run") => run(rest),
         Some("report") => report(rest),
         Some("status") => status(),
+        Some("start") => start(),
         Some("clear") => {
             let Some(id) = rest.first() else { fail("clear needs an id") };
             match reports::remove(&paths::reports_dir(), id) {

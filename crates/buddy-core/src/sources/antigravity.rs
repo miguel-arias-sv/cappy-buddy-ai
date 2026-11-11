@@ -24,8 +24,10 @@ pub const SOURCE: &str = "antigravity";
 const IDLE_TTL_MS: u64 = 6 * 3600 * 1000;
 /// A turn with no new step for 15 minutes (for example after a cancel with no hook) is treated as idle.
 const STALE_ACTIVE_MS: u64 = 15 * 60 * 1000;
-/// An unsandboxed command waiting more than 1.5 s before its result step is waiting on user approval.
-const APPROVAL_GRACE_MS: u64 = 1_500;
+/// A tool, question or background job produces no steps while it runs, so it gets longer.
+const LONG_RUN_MS: u64 = 2 * 3600 * 1000;
+/// With session details off the transcript isn't opened, so only its modified time is known.
+const METADATA_ACTIVE_MS: u64 = 2 * 60 * 1000;
 const TAIL_STATUS_BYTES: u64 = 64 * 1024;
 const INITIAL_TAIL: u64 = 2 * 1024 * 1024;
 const MAX_LINE: usize = 4 * 1024 * 1024;
@@ -124,52 +126,60 @@ fn unquote(v: &Value) -> Option<&str> {
     v.as_str().map(|s| s.trim_matches('"')).filter(|s| !s.is_empty())
 }
 
-fn is_true_arg(v: &Value) -> bool {
-    v.as_bool() == Some(true) || unquote(v) == Some("true")
-}
-
-fn tool_needs_user(call: &Value, age_ms: u64) -> bool {
-    let name = call["name"].as_str().unwrap_or("");
-    if name == "ask_question" {
-        return true;
-    }
-    is_true_arg(&call["args"]["BypassSandbox"]) && age_ms >= APPROVAL_GRACE_MS
-}
-
-/// Infer a session's current activity from the last complete JSONL line of `transcript.jsonl`.
-pub fn infer_line_activity(line: &[u8], modified_ms: u64, now: u64) -> Option<Activity> {
+/// What one transcript step says: the activity, and whether a tool is still out.
+///
+/// A command waiting for approval looks exactly like one that is running, because neither writes
+/// a step until it ends. So an approval can't be told from the transcript and isn't guessed at.
+fn infer_line(line: &[u8]) -> Option<(Activity, bool)> {
     let v: Value = serde_json::from_slice(line).ok()?;
-    let age_ms = now.saturating_sub(modified_ms);
-    let step_type = v["type"].as_str()?;
-    Some(match step_type {
-        "USER_INPUT" | "GENERIC" => {
-            if age_ms > STALE_ACTIVE_MS {
-                Activity::Idle
-            } else {
-                Activity::Working
-            }
-        }
-        "PLANNER_RESPONSE" => {
-            let calls = v["tool_calls"].as_array().filter(|c| !c.is_empty());
-            if let Some(list) = calls {
-                if age_ms > STALE_ACTIVE_MS {
-                    Activity::Idle
-                } else if list.iter().any(|c| tool_needs_user(c, age_ms)) {
-                    Activity::NeedsYou
-                } else {
-                    Activity::Working
-                }
-            } else if v["status"].as_str() == Some("ERROR") {
-                Activity::Failed
-            } else {
-                Activity::Idle
-            }
-        }
-        _ => Activity::Idle,
+    Some(match v["type"].as_str()? {
+        "PLANNER_RESPONSE" => match v["tool_calls"].as_array().filter(|c| !c.is_empty()) {
+            Some(calls) if calls.iter().any(|c| c["name"] == "ask_question") => (Activity::NeedsYou, true),
+            Some(_) => (Activity::Working, true),
+            None if v["status"] == "ERROR" => (Activity::Failed, false),
+            None => (Activity::Idle, false),
+        },
+        // Input, tool results and system messages all mean the model is about to respond.
+        _ => (Activity::Working, v["status"] == "RUNNING"),
     })
 }
 
-fn read_last_line(path: &Path) -> Option<Vec<u8>> {
+/// A background job is announced by a `RUNNING` step and ends with a system message.
+fn background_job_open<'a>(earlier_lines: impl Iterator<Item = &'a [u8]>) -> bool {
+    for line in earlier_lines {
+        let Ok(v) = serde_json::from_slice::<Value>(line) else { continue };
+        match v["type"].as_str() {
+            Some("SYSTEM_MESSAGE" | "USER_INPUT") => return false,
+            Some("GENERIC") if v["status"] == "RUNNING" => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// A session's state from the end of its transcript, newest line last.
+fn tail_state(tail: &[u8]) -> Option<(Activity, bool)> {
+    let mut lines = tail.rsplit(|&b| b == b'\n').filter(|l| !l.is_empty());
+    let (activity, tool_out) = infer_line(lines.next()?)?;
+    if activity == Activity::Idle && background_job_open(lines) {
+        return Some((Activity::Background, true));
+    }
+    Some((activity, tool_out))
+}
+
+/// Turns an active state that has gone silent for too long into idle, wherever it came from.
+fn expire(state: Activity, last_ms: u64, tool_out: bool, now: u64) -> Activity {
+    let long = tool_out || matches!(state, Activity::Background | Activity::NeedsYou);
+    let limit = if long { LONG_RUN_MS } else { STALE_ACTIVE_MS };
+    if state.is_active() && now.saturating_sub(last_ms) > limit {
+        Activity::Idle
+    } else {
+        state
+    }
+}
+
+/// The transcript's end, up to its last complete line.
+fn read_tail(path: &Path) -> Option<Vec<u8>> {
     let mut f = File::open(path).ok()?;
     let len = f.metadata().ok()?.len();
     if len == 0 {
@@ -180,9 +190,8 @@ fn read_last_line(path: &Path) -> Option<Vec<u8>> {
     let mut buf = Vec::with_capacity((len - start) as usize);
     f.read_to_end(&mut buf).ok()?;
     let end = buf.iter().rposition(|&b| b == b'\n')?;
-    let before = &buf[..end];
-    let line_start = before.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
-    Some(before[line_start..].to_vec())
+    buf.truncate(end);
+    Some(buf)
 }
 
 fn modified_ms(path: &Path) -> Option<u64> {
@@ -217,7 +226,9 @@ fn read_hooks(dir: &Path, now: u64) -> HashMap<String, (Activity, u64)> {
     out
 }
 
-pub fn read(hooks_dir: &Path, brain_dir: &Path, now: u64) -> Vec<Entry> {
+/// Find Antigravity sessions. With `details` off no transcript is opened, so status comes from
+/// hooks and the transcript's modified time alone.
+pub fn read(hooks_dir: &Path, brain_dir: &Path, now: u64, details: bool) -> Vec<Entry> {
     let mut hooks = read_hooks(hooks_dir, now);
     let mut out = Vec::new();
 
@@ -234,15 +245,21 @@ pub fn read(hooks_dir: &Path, brain_dir: &Path, now: u64) -> Vec<Entry> {
             if now.saturating_sub(mod_ms) > IDLE_TTL_MS && hook.is_none() {
                 continue;
             }
-            let transcript_act = read_last_line(&transcript)
-                .and_then(|line| infer_line_activity(&line, mod_ms, now))
-                .unwrap_or(Activity::Idle);
+            let (transcript_act, tool_out) = if details {
+                read_tail(&transcript).and_then(|t| tail_state(&t)).unwrap_or((Activity::Idle, false))
+            } else {
+                let recent = now.saturating_sub(mod_ms) <= METADATA_ACTIVE_MS;
+                // Nothing says whether a tool is out, so don't risk calling a long job finished.
+                (if recent { Activity::Working } else { Activity::Idle }, true)
+            };
 
             let state = match hook {
-                Some((h_act, h_ms)) if h_ms >= mod_ms => h_act,
+                Some((h_act, h_ms)) if !details || h_ms >= mod_ms => h_act,
                 Some((Activity::Background, _)) if transcript_act == Activity::Idle => Activity::Background,
                 _ => transcript_act,
             };
+            let last_ms = hook.map_or(mod_ms, |(_, h_ms)| h_ms.max(mod_ms));
+            let state = expire(state, last_ms, tool_out, now);
 
             let name = format!("Antigravity ({})", short_id(&id));
             let mut entry = Entry::new(format!("{SOURCE}:{id}"), SOURCE, name, state);
@@ -251,9 +268,9 @@ pub fn read(hooks_dir: &Path, brain_dir: &Path, now: u64) -> Vec<Entry> {
         }
     }
 
-    for (id, (state, _)) in hooks {
+    for (id, (state, h_ms)) in hooks {
         let name = format!("Antigravity ({})", short_id(&id));
-        let mut entry = Entry::new(format!("{SOURCE}:{id}"), SOURCE, name, state);
+        let mut entry = Entry::new(format!("{SOURCE}:{id}"), SOURCE, name, expire(state, h_ms, false, now));
         entry.session_id = Some(id);
         out.push(entry);
     }
@@ -322,6 +339,12 @@ pub fn parse_task_markdown(md: &str) -> Vec<(String, StepState)> {
     steps
 }
 
+/// A checklist last touched before the current turn began belongs to earlier work. When the turn's
+/// start isn't known, for example in a very long transcript, the checklist gets the benefit of the doubt.
+fn task_is_current(task_modified_ms: Option<u64>, turn_start_ms: Option<u64>) -> bool {
+    task_modified_ms.is_some_and(|m| turn_start_ms.is_none_or(|start| m >= start))
+}
+
 #[derive(Default)]
 pub struct AgFollower {
     transcript: PathBuf,
@@ -358,9 +381,16 @@ impl AgFollower {
     }
 
     pub fn poll(&mut self) {
-        if let Ok(md) = fs::read_to_string(&self.task_md) {
-            self.steps = parse_task_markdown(&md);
-        }
+        self.poll_transcript();
+        // After the transcript, so a new prompt is seen before its old checklist is trusted.
+        self.steps = if task_is_current(modified_ms(&self.task_md), self.turn_start_ms) {
+            fs::read_to_string(&self.task_md).map(|md| parse_task_markdown(&md)).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+    }
+
+    fn poll_transcript(&mut self) {
         let Ok(meta) = fs::metadata(&self.transcript) else { return };
         self.last_activity_ms = meta
             .modified()
@@ -532,21 +562,96 @@ mod tests {
 
     #[test]
     fn infers_working_waiting_and_idle_from_transcript_lines() {
-        let now = 100_000;
         let user = br#"{"type":"USER_INPUT","status":"DONE"}"#;
-        assert_eq!(infer_line_activity(user, 99_000, now), Some(Activity::Working));
+        assert_eq!(infer_line(user), Some((Activity::Working, false)));
 
         let tool = br#"{"type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"run_command","args":{"CommandLine":"cargo test"}}]}"#;
-        assert_eq!(infer_line_activity(tool, 99_000, now), Some(Activity::Working));
-
-        let bypass = br#"{"type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"run_command","args":{"BypassSandbox":"\"true\""}}]}"#;
-        assert_eq!(infer_line_activity(bypass, 95_000, now), Some(Activity::NeedsYou));
+        assert_eq!(infer_line(tool), Some((Activity::Working, true)));
 
         let ask = br#"{"type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"ask_question","args":{}}]}"#;
-        assert_eq!(infer_line_activity(ask, 99_500, now), Some(Activity::NeedsYou));
+        assert_eq!(infer_line(ask), Some((Activity::NeedsYou, true)));
 
         let done = br#"{"type":"PLANNER_RESPONSE","status":"DONE","content":"All finished."}"#;
-        assert_eq!(infer_line_activity(done, 99_000, now), Some(Activity::Idle));
+        assert_eq!(infer_line(done), Some((Activity::Idle, false)));
+    }
+
+    #[test]
+    fn a_running_unsandboxed_command_is_not_mistaken_for_needing_you() {
+        let bypass = br#"{"type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"run_command","args":{"BypassSandbox":"\"true\""}}]}"#;
+        assert_eq!(infer_line(bypass), Some((Activity::Working, true)));
+    }
+
+    #[test]
+    fn a_system_message_means_the_model_is_resuming() {
+        let tail = b"{\"type\":\"PLANNER_RESPONSE\",\"status\":\"DONE\"}\n{\"type\":\"SYSTEM_MESSAGE\",\"status\":\"DONE\"}";
+        assert_eq!(tail_state(tail), Some((Activity::Working, false)));
+    }
+
+    #[test]
+    fn a_background_job_keeps_a_finished_response_from_reading_as_idle() {
+        let started = "{\"type\":\"GENERIC\",\"status\":\"RUNNING\"}\n{\"type\":\"PLANNER_RESPONSE\",\"status\":\"DONE\"}";
+        assert_eq!(tail_state(started.as_bytes()), Some((Activity::Background, true)));
+
+        let ended = format!("{started}\n{{\"type\":\"SYSTEM_MESSAGE\",\"status\":\"DONE\"}}\n{{\"type\":\"PLANNER_RESPONSE\",\"status\":\"DONE\"}}");
+        assert_eq!(tail_state(ended.as_bytes()), Some((Activity::Idle, false)));
+    }
+
+    #[test]
+    fn silence_means_stale_only_after_the_limit_for_that_state() {
+        let min = 60_000;
+        let now = 1_000 * min;
+        // No tool out: a turn that went quiet was probably cancelled.
+        assert_eq!(expire(Activity::Working, now - 14 * min, false, now), Activity::Working);
+        assert_eq!(expire(Activity::Working, now - 16 * min, false, now), Activity::Idle);
+        // A long job or an unanswered question is quiet by nature.
+        assert_eq!(expire(Activity::Working, now - 60 * min, true, now), Activity::Working);
+        assert_eq!(expire(Activity::NeedsYou, now - 60 * min, false, now), Activity::NeedsYou);
+        assert_eq!(expire(Activity::Background, now - 60 * min, false, now), Activity::Background);
+        assert_eq!(expire(Activity::Working, now - 121 * min, true, now), Activity::Idle);
+        assert_eq!(expire(Activity::Background, now - 121 * min, false, now), Activity::Idle);
+        // Only active states go stale.
+        assert_eq!(expire(Activity::Failed, 0, false, now), Activity::Failed);
+    }
+
+    #[test]
+    fn an_old_checklist_is_ignored_in_a_new_turn() {
+        assert!(!task_is_current(Some(1_000), Some(2_000)));
+        assert!(task_is_current(Some(2_000), Some(2_000)));
+        assert!(task_is_current(Some(1_000), None));
+        assert!(!task_is_current(None, Some(2_000)));
+    }
+
+    fn fake_brain(label: &str, id: &str, line: &str) -> PathBuf {
+        let brain = std::env::temp_dir().join(format!("buddy-agy-{label}-{}", std::process::id()));
+        let logs = brain.join(id).join(".system_generated").join("logs");
+        fs::create_dir_all(&logs).unwrap();
+        fs::write(logs.join("transcript.jsonl"), format!("{line}\n")).unwrap();
+        brain
+    }
+
+    #[test]
+    fn session_details_off_means_the_transcript_is_not_parsed() {
+        let id = "efa70ec6-4e91";
+        let line = r#"{"type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"ask_question"}]}"#;
+        let brain = fake_brain("details", id, line);
+        let no_hooks = brain.join("no-hooks");
+        let now = crate::now_ms();
+        // Only reading the line can reveal the question.
+        assert_eq!(read(&no_hooks, &brain, now, true)[0].activity, Activity::NeedsYou);
+        assert_eq!(read(&no_hooks, &brain, now, false)[0].activity, Activity::Working);
+        let _ = fs::remove_dir_all(&brain);
+    }
+
+    #[test]
+    fn a_stale_hook_does_not_keep_a_session_busy() {
+        let id = "efa70ec6-4e92";
+        let brain = fake_brain("stale", id, r#"{"type":"GENERIC","status":"DONE"}"#);
+        let hooks = brain.join("hooks");
+        let later = crate::now_ms() + 16 * 60 * 1000;
+        write_hook(&hooks, id, "busy", later - 1).unwrap();
+        assert_eq!(read(&hooks, &brain, later, true)[0].activity, Activity::Working);
+        assert_eq!(read(&hooks, &brain, later + 16 * 60 * 1000, true)[0].activity, Activity::Idle);
+        let _ = fs::remove_dir_all(&brain);
     }
 
     #[test]
@@ -560,7 +665,7 @@ mod tests {
             5_000,
         );
         assert_eq!(out, "{}");
-        let entries = read(&dir, Path::new("/nonexistent"), 6_000);
+        let entries = read(&dir, Path::new("/nonexistent"), 6_000, true);
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].activity, Activity::Background);
         let _ = fs::remove_dir_all(&dir);
