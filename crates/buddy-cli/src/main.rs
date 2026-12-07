@@ -161,7 +161,10 @@ fn run(args: &[String]) -> ExitCode {
     ExitCode::from(code.clamp(0, 255) as u8)
 }
 
+#[cfg(windows)]
 const WIDGET: &str = "buddy-widget.exe";
+#[cfg(not(windows))]
+const WIDGET: &str = "buddy-widget";
 
 /// Start the widget that sits next to this program, detached so it outlives the caller.
 #[cfg(windows)]
@@ -199,13 +202,42 @@ fn start() -> ExitCode {
     }
 }
 
-#[cfg(not(windows))]
+/// Start the widget in its own process group, so it outlives the terminal or agent that ran this.
+#[cfg(target_os = "macos")]
 fn start() -> ExitCode {
-    fail("the widget runs on Windows for now")
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+
+    if NativeProbe::new().running(WIDGET) {
+        println!("The widget is already running.");
+        return ExitCode::SUCCESS;
+    }
+    let exe = std::env::current_exe().ok().and_then(|p| Some(p.parent()?.join(WIDGET)));
+    let Some(exe) = exe.filter(|p| p.exists()) else {
+        fail(&format!("can't find {WIDGET} next to buddy, build it with cargo build --release"))
+    };
+    let spawned = Command::new(&exe)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn();
+    match spawned {
+        Ok(_) => {
+            println!("Started the widget.");
+            ExitCode::SUCCESS
+        }
+        Err(e) => fail(&format!("couldn't start the widget: {e}")),
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn start() -> ExitCode {
+    fail("the widget runs on Windows and macOS for now")
 }
 
 fn status() -> ExitCode {
-    if cfg!(windows) && !NativeProbe::new().running(WIDGET) {
+    if cfg!(any(windows, target_os = "macos")) && !NativeProbe::new().running(WIDGET) {
         eprintln!("buddy: the widget isn't running, so none of this is on screen. Start it with: buddy start");
     }
     let now = now_ms();
@@ -223,8 +255,17 @@ fn status() -> ExitCode {
         println!("{:<14} {:<14} {}{}{}", e.activity.label(), e.source, e.name, pct, eta);
     }
     if Settings::load().plan_limits {
+        use buddy_core::sources::claude_limits;
         let history = paths::claude_usage_history_files();
-        let limits = buddy_core::sources::claude_limits::latest(&paths::claude_limits_file(), &history, now);
+        let projects = paths::claude_projects_dir();
+        let mut limits = claude_limits::latest(&paths::claude_limits_file(), &history, now);
+        if details {
+            let model =
+                claude_limits::learn_weekly(&paths::claude_limits_file(), &paths::claude_config_file(), &history, &projects);
+            if let Some(model) = model {
+                limits = limits.map(|l| l.with_estimate(&model, &history, &projects, now));
+            }
+        }
         for line in limits.iter().flat_map(|l| l.lines(now)) {
             println!("{line}");
         }

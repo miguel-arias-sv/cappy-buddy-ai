@@ -8,6 +8,7 @@
 //!
 //! Nothing is fetched and no sign-in is read. With neither source there is nothing to show.
 
+use super::claude_usage::{self, Estimate, Model};
 use serde_json::{json, Value};
 use std::fs;
 use std::io;
@@ -29,6 +30,8 @@ pub struct Limits {
     pub fetched_ms: u64,
     /// True when they come from the desktop app's history, which the person can refresh.
     pub from_desktop: bool,
+    /// Where the weekly figure probably is now, when the reading is old enough to have moved.
+    pub weekly_now: Option<Estimate>,
 }
 
 fn window(v: &Value) -> Option<Window> {
@@ -77,6 +80,7 @@ pub fn read(path: &Path, now: u64) -> Option<Limits> {
         seven_day: live(window(&v["seven_day"])),
         fetched_ms: v["fetched_ms"].as_u64()?,
         from_desktop: false,
+        weekly_now: None,
     };
     (limits.five_hour.is_some() || limits.seven_day.is_some()).then_some(limits)
 }
@@ -100,8 +104,63 @@ pub fn read_history(path: &Path, now: u64) -> Option<Limits> {
         seven_day: percent("sd", SEVEN_DAYS_MS),
         fetched_ms,
         from_desktop: true,
+        weekly_now: None,
     };
     (limits.five_hour.is_some() || limits.seven_day.is_some()).then_some(limits)
+}
+
+/// Every weekly reading the desktop app has kept, as (time, percent), oldest first.
+pub fn weekly_readings(history_files: &[std::path::PathBuf]) -> Vec<(u64, u8)> {
+    let mut out = Vec::new();
+    for f in history_files {
+        let parsed = fs::read_to_string(f).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok());
+        for s in parsed.iter().flat_map(|v| v["samples"].as_array()).flatten() {
+            if let (Some(t), Some(p)) = (s["t"].as_u64(), s["u"]["sd"].as_f64()) {
+                out.push((t, p.round().clamp(0.0, 100.0) as u8));
+            }
+        }
+    }
+    out.sort_by_key(|r| r.0);
+    out
+}
+
+/// One weekly reset time, in milliseconds: from a status line payload if one was ever saved,
+/// otherwise from Claude Code's cached figures.
+fn weekly_anchor_ms(statusline_file: &Path, config_file: &Path) -> Option<u64> {
+    let saved = fs::read_to_string(statusline_file).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok());
+    saved
+        .and_then(|v| v["seven_day"]["resets_at"].as_u64())
+        .filter(|s| *s > 0)
+        .map(|s| s * 1000)
+        .or_else(|| claude_usage::anchor_from_config(config_file))
+}
+
+/// Learn how local work moves the weekly figure. Reads token counts from every transcript since
+/// the first reading, so call it off the main thread.
+pub fn learn_weekly(
+    statusline_file: &Path,
+    config_file: &Path,
+    history_files: &[std::path::PathBuf],
+    projects: &Path,
+) -> Option<Model> {
+    let anchor = weekly_anchor_ms(statusline_file, config_file)?;
+    let readings = weekly_readings(history_files);
+    let replies = claude_usage::replies(projects, readings.first()?.0);
+    Model::learn(&readings, &replies, anchor)
+}
+
+impl Limits {
+    /// Add an estimate of the weekly figure now. Exact figures from a status line don't need one.
+    pub fn with_estimate(mut self, model: &Model, history_files: &[std::path::PathBuf], projects: &Path, now: u64) -> Self {
+        if !self.from_desktop {
+            return self;
+        }
+        if let Some(reading) = weekly_readings(history_files).last().copied() {
+            let since = claude_usage::replies(projects, model.counting_from(reading.0, now));
+            self.weekly_now = model.estimate(reading, &since, now);
+        }
+        self
+    }
 }
 
 /// The most recent figures from either source.
@@ -140,8 +199,16 @@ impl Limits {
         if let Some(w) = self.five_hour {
             out.push(line("5-hour limit", w));
         }
-        if let Some(w) = self.seven_day {
-            out.push(line("Weekly limit", w));
+        let resets = |e: Estimate| span((e.resets_secs * 1000).saturating_sub(now));
+        match (self.seven_day, self.weekly_now) {
+            (_, Some(e)) if e.reset_since_reading => {
+                out.push(format!("Weekly limit: new week, now {}, resets in {}", e.text(), resets(e)));
+            }
+            (Some(w), Some(e)) => {
+                out.push(format!("Weekly limit: {}% used, now {}, resets in {}", w.percent, e.text(), resets(e)));
+            }
+            (Some(w), None) => out.push(line("Weekly limit", w)),
+            (None, _) => {}
         }
         let age = now.saturating_sub(self.fetched_ms);
         if age > FRESH_MS {
@@ -248,6 +315,18 @@ mod tests {
         assert!(!latest(&status, std::slice::from_ref(&hist), 10_000_000).unwrap().from_desktop);
         // Without it, the history is used.
         assert!(latest(&file("gone"), &[hist], 10_000_000).unwrap().from_desktop);
+    }
+
+    #[test]
+    fn an_estimate_is_added_to_the_weekly_line() {
+        let f = history("est", HISTORY);
+        let mut l = read_history(&f, 5 * HOUR).unwrap();
+        let week = 7 * 24 * HOUR;
+        l.weekly_now = Some(Estimate { low: 70, high: 80, reset_since_reading: false, resets_secs: week / 1000 });
+        assert_eq!(l.lines(5 * HOUR)[1], "Weekly limit: 62% used, now about 70-80%, resets in 6 days");
+        l.weekly_now = Some(Estimate { low: 0, high: 5, reset_since_reading: true, resets_secs: week / 1000 });
+        assert_eq!(l.lines(5 * HOUR)[1], "Weekly limit: new week, now about 0-5%, resets in 6 days");
+        assert_eq!(weekly_readings(&[f]), [(3_600_000, 44), (7_200_000, 62)]);
     }
 
     #[test]

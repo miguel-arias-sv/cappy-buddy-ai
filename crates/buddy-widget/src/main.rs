@@ -9,7 +9,15 @@ fn main() {
     windows_shell::run();
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+mod macos_shell;
+
+#[cfg(target_os = "macos")]
 fn main() {
-    eprintln!("The widget runs on Windows for now. The macOS shell is on the roadmap.");
+    macos_shell::run();
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn main() {
+    eprintln!("The widget runs on Windows and macOS for now.");
 }

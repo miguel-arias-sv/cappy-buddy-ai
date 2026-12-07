@@ -23,3 +23,10 @@ features = [
   "Win32_UI_Shell",
   "Win32_UI_WindowsAndMessaging",
 ]
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc.workspace = true
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSString", "NSAttributedString", "block2", "NSDictionary", "NSGeometry", "NSTimer", "NSDate", "NSRunLoop", "NSThread", "NSObject", "NSRange", "NSArray", "NSValue"] }
+objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSWindow", "NSPanel", "NSView", "NSResponder", "NSEvent", "NSMenu", "NSMenuItem", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSGraphicsContext", "NSGraphics", "NSColor", "NSFont", "NSTextField", "NSText", "NSBox", "NSScreen", "NSTrackingArea", "NSRunningApplication", "NSAttributedString", "NSCell", "NSFontDescriptor", "NSLayoutConstraint", "NSParagraphStyle", "NSTrackingArea"] }
+block2 = "0.6"

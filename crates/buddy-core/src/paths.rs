@@ -32,6 +32,11 @@ pub fn claude_limits_file() -> PathBuf {
     data_dir().join("claude-limits.json")
 }
 
+/// Claude Code's own settings and cached figures.
+pub fn claude_config_file() -> PathBuf {
+    home().join(".claude.json")
+}
+
 /// The Claude desktop app's own usage history, wherever this install keeps it.
 pub fn claude_usage_history_files() -> Vec<PathBuf> {
     const NAME: &str = "plan-usage-history.json";

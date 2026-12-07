@@ -1,4 +1,4 @@
-//! Placeholder until the macOS shell exists.
+//! Placeholder for systems without a shell yet, such as Linux.
 
 use super::ProcessProbe;
 

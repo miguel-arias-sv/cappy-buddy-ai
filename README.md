@@ -59,7 +59,8 @@ notification when something needs you, fails, or finishes after running for at l
 
 ## Status
 
-Early, version 0.1, **Windows only so far**. macOS is next. Install it by building from source.
+Early, version 0.1, for **Windows and macOS**. The Mac version is newer and less tested. Install it
+by building from source.
 
 ## Works with
 
@@ -103,6 +104,10 @@ run `buddy start` again afterwards.
 - **Move it:** drag it anywhere.
 - **Hide, quit or change settings:** right-click it or its tray icon.
 - **Show or hide quickly:** left-click the tray icon.
+
+On a Mac the icon sits in the menu bar instead of a tray, and clicking it opens the menu. There is
+no Dock icon. Alerts appear as notifications from Script Editor until the app ships as a signed
+bundle.
 
 To change the hover delay, set `hover_ms` in `~/.cappy-buddy-ai/settings.json`.
 
@@ -149,6 +154,20 @@ often only for about a day after you open **Usage** in its settings, so the figu
 old. When they are, the panel says so and suggests opening Usage. The file has no reset times, and
 it is undocumented, so a Claude update may change it. Tested on Windows, November 2026.
 
+**An estimate in between.** When the desktop app's reading is old, the weekly line adds where the
+figure probably is now, for example `Weekly limit: 62% used, now about 70-80%, resets in 2 days`.
+It compares your past readings with the tokens your local transcripts recorded between them, and
+projects forward from the last reading. Treat it as rough:
+
+- It is a range, rounded to fives. In one person's history the same amount of work moved the limit
+  by quite different amounts, so the range can be wide.
+- It only sees work on this computer. Claude on your phone, on the web or on another computer
+  counts toward the limit too, so the real figure can be higher.
+- It needs a few past readings to learn from, **Read session details** switched on, and a weekly
+  reset time, which it takes from Claude Code's own cached figures. Without those it shows only the
+  last reading.
+- There is no estimate for the 5-hour limit.
+
 **Claude Code in a terminal.** Claude Code hands the limits, with their reset times, to a status
 line command. Add one to `~/.claude/settings.json`:
 
@@ -184,7 +203,8 @@ status keeps working, though for Antigravity it is rougher: it then relies on `b
 on when the transcript last changed.
 
 **Claude plan limits.** From the desktop app's history file, two percentages and a time, read when
-you open the panel and not saved. From a status line, two percentages and their reset times, saved
+you open the panel and not saved. For the estimate, token counts, model names and times from your
+local transcripts, and one reset time from `~/.claude.json`; none of it is saved. From a status line, two percentages and their reset times, saved
 in `~/.cappy-buddy-ai/claude-limits.json`; remove the status line entry to stop.
 
 **Its own log.** `~/.cappy-buddy-ai/activity.log` holds session names and states only.
@@ -209,7 +229,7 @@ activities.
 - Optional AI for summaries and advice: none, a model on your computer, or your own key
 - A notice when you reach a Claude limit, with the time it resets
 - Estimates declared by agents on long jobs, and a "possibly stuck" warning
-- macOS menu bar version
+- A Mac app bundle that starts at login
 - Adapters for more agents
 - More characters
 - Simple phone notifications

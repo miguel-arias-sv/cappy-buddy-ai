@@ -7,6 +7,7 @@ use buddy_core::history::{self, Estimator};
 use buddy_core::model::{active_count, eta_text};
 use buddy_core::settings::Settings;
 use buddy_core::sources::claude_limits;
+use buddy_core::sources::claude_usage;
 use buddy_core::sources::claude_transcript::Insights;
 use buddy_core::sprite::{self, Canvas, ART_H, ART_W};
 use buddy_core::track::{Alert, Tracker};
@@ -64,6 +65,11 @@ const PANEL_DIM: u32 = 0x00B0B8C0;
 const PANEL_TITLE: u32 = 0x0080D0FF;
 
 static ESTIMATOR: OnceLock<Estimator> = OnceLock::new();
+/// How local work moves Claude's weekly limit, learned once in the background.
+static WEEKLY: OnceLock<Option<claude_usage::Model>> = OnceLock::new();
+/// The last weekly estimate and when it was made, so a hover doesn't re-read transcripts each time.
+static WEEKLY_NOW: std::sync::Mutex<Option<(u64, claude_limits::Limits)>> = std::sync::Mutex::new(None);
+const ESTIMATE_KEEP_MS: u64 = 30_000;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Ink {
@@ -314,6 +320,7 @@ impl App {
             MENU_LIMITS => {
                 self.settings.plan_limits = !self.settings.plan_limits;
                 self.settings.save();
+                *WEEKLY_NOW.lock().unwrap_or_else(|e| e.into_inner()) = None;
             }
             _ => {}
         }
@@ -326,13 +333,29 @@ impl App {
         }
     }
 
+    /// Claude's limits, with the weekly estimate when transcripts may be read.
+    fn claude_limits(&self, now: u64) -> Option<claude_limits::Limits> {
+        let mut kept = WEEKLY_NOW.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, limits)) = kept.as_ref() {
+            if now.saturating_sub(*at) < ESTIMATE_KEEP_MS {
+                return Some(limits.clone());
+            }
+        }
+        let history = paths::claude_usage_history_files();
+        let mut limits = claude_limits::latest(&paths::claude_limits_file(), &history, now)?;
+        if let (true, Some(Some(model))) = (self.settings.session_details, WEEKLY.get()) {
+            limits = limits.with_estimate(model, &history, &paths::claude_projects_dir(), now);
+        }
+        *kept = Some((now, limits.clone()));
+        Some(limits)
+    }
+
     fn panel_content(&self) -> Vec<(String, Ink)> {
         let (items, idle) = bubble::panel(&self.entries, &self.tracker, ESTIMATOR.get(), now_ms());
         let mut out = Vec::new();
         let now = now_ms();
         if self.settings.plan_limits {
-            let history = paths::claude_usage_history_files();
-            if let Some(limits) = claude_limits::latest(&paths::claude_limits_file(), &history, now) {
+            if let Some(limits) = self.claude_limits(now) {
                 out.extend(limits.lines(now).into_iter().map(|l| (l, Ink::Dim)));
             }
         }
@@ -677,6 +700,12 @@ fn load_history(hwnd: isize) {
         unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST) };
         let cache = paths::data_dir().join("turn-history.json");
         let _ = ESTIMATOR.set(history::load(&paths::claude_projects_dir(), &cache));
+        let _ = WEEKLY.set(claude_limits::learn_weekly(
+            &paths::claude_limits_file(),
+            &paths::claude_config_file(),
+            &paths::claude_usage_history_files(),
+            &paths::claude_projects_dir(),
+        ));
         unsafe { PostMessageW(hwnd as HWND, WM_CHANGED, 0, 0) };
     });
 }
